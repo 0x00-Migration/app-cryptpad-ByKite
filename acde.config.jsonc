@@ -1,27 +1,299 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
   "type": "app",
-  "id": "my-app",
-  "label": "My App",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
-  // copied into the package at build time.
-  "icon": "application-x-executable",
-  "entry": "index.html",
-  // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
-  // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
-  // "fs": { "roots": ["documents"] }
-  // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
-  // optional: capabilities the app can run without; they are not imported statically but taken with
-  // await import('acde:<name>'), which rejects where the platform lacks them.
-  "optional": [],
-  // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
+  "id": "cryptpad",
+  "label": "CryptPad",
+  "icon": "icon.svg",
+  "public": ".dopame-build/public",
+  "entry": "/",
+  "framework": "none",
+  "size": [1320, 860],
+  "multiple": true,
+  "heapMb": 1536,
+  "backend": {
+    "entry": "src/server.ts",
+    "port": 3000,
+    "lifetime": "app"
+  },
+  "capabilities": {
+    "open": ["cryptpad"]
+  },
+  "optional": ["open"],
   "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
-  "requests": [],
-  "schemes": []
+  "requests": ["open-path"],
+  "schemes": [],
+  "actions": [
+    {
+      "name": "get_workspace_status",
+      "description": "Get the active CryptPad view state (document title, app type, path, login status) along with live backend WebSocket and storage diagnostics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "navigate_app",
+      "description": "Navigate the active CryptPad window to an app view (drive, pad, sheet, kanban, doc, presentation, code, diagram, settings, register, login) or a specific relative CryptPad path starting with /.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "App name (e.g. drive, pad, sheet, kanban) or relative path (e.g. /drive/ or /pad/#2/pad/edit/...)."
+          }
+        },
+        "required": ["target"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "open_new_window",
+      "description": "Open a second CryptPad window in Dopame OS pointed at the current encrypted document or a specified CryptPad path for side-by-side realtime collaboration.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Optional app name or relative CryptPad path to open in the new window (defaults to the current document)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "list_bookmarks",
+      "description": "List pinned bookmarks and recently visited encrypted CryptPad documents stored in the local workspace index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "save_bookmark",
+      "description": "Pin or save the current encrypted CryptPad document (or a specified relative path and title) to the local workspace bookmarks index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Optional relative CryptPad path starting with / (defaults to the current document)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Optional display title for the bookmark."
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "Whether to pin the bookmark at the top (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "list_templates",
+      "description": "List built-in CryptPad starter templates for Rich Text, Kanban boards, and Spreadsheets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appType": {
+            "type": "string",
+            "enum": ["pad", "kanban", "sheet"],
+            "description": "Optional filter by CryptPad app type."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "launch_template",
+      "description": "Stage a starter template by templateId and open its corresponding CryptPad editor (Rich Text, Kanban, or Spreadsheet).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Template identifier returned by list_templates."
+          },
+          "navigate": {
+            "type": "boolean",
+            "description": "Whether to immediately navigate to the target editor (default true)."
+          }
+        },
+        "required": ["templateId"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "create_vault_snapshot",
+      "description": "Create a SHA-256 verified point-in-time backup snapshot of the local encrypted CryptPad vault inside ACDE_APP_DATA.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Human-readable label for the snapshot."
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional description of workspace changes."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "list_vault_snapshots",
+      "description": "List saved local encrypted CryptPad vault snapshots with timestamps, byte sizes, file counts, and SHA-256 digests.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "inspect_diagnostics",
+      "description": "Inspect live CryptPad backend health, WebSocket connections, active collaborative channels, OnlyOffice v9 status, and ACDE_APP_DATA storage breakdown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": true,
+        "toolRisk": "readOnly"
+      }
+    },
+    {
+      "name": "edit_rich_text",
+      "description": "Insert formatted content (heading, paragraph text, bold highlight, and/or bulleted list items) into the currently open CryptPad Rich Text (/pad/) document and trigger encrypted realtime sync.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heading": {
+            "type": "string",
+            "description": "Optional heading text inserted as an <h2> block."
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional paragraph text to insert."
+          },
+          "boldText": {
+            "type": "string",
+            "description": "Optional text wrapped in <strong> bold formatting."
+          },
+          "bulletItems": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional list of strings inserted as a bulleted <ul><li> list."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "manage_kanban",
+      "description": "Modify the currently open CryptPad Kanban (/kanban/) board by adding a column, adding a card to a column, or moving a card between columns, with encrypted realtime sync across windows.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": ["add_column", "add_card", "move_card"],
+            "description": "Kanban operation to perform."
+          },
+          "columnTitle": {
+            "type": "string",
+            "description": "Column title to create (add_column) or target column (add_card)."
+          },
+          "cardTitle": {
+            "type": "string",
+            "description": "Card title to create (add_card) or card title to move (move_card)."
+          },
+          "targetColumn": {
+            "type": "string",
+            "description": "Destination column title for move_card."
+          }
+        },
+        "required": ["operation"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": false,
+        "toolRisk": "risky"
+      }
+    },
+    {
+      "name": "restore_vault_snapshot",
+      "description": "Restore a previously saved encrypted CryptPad vault snapshot by snapshotId (automatically creates a safety backup before overwriting ACDE_APP_DATA).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Snapshot identifier returned by list_vault_snapshots or create_vault_snapshot."
+          }
+        },
+        "required": ["snapshotId"],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnly": false,
+        "destructive": true,
+        "toolRisk": "risky"
+      }
+    }
+  ]
 }
