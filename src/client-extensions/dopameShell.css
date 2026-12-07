@@ -377,6 +377,8 @@ body.dopame-shell-active #sbox-secure-iframe {
   font-size: 12.5px;
   font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background-color 150ms var(--dcp-ease-out), border-color 150ms var(--dcp-ease-out), transform 120ms var(--dcp-ease-out);
 }
@@ -558,7 +560,7 @@ body.dopame-shell-active #sbox-secure-iframe {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  width: min(360px, calc(100vw - 32px));
+  width: min(410px, calc(100vw - 32px));
   z-index: 2147482300;
   padding: 12px;
   border-radius: 10px;
@@ -572,6 +574,7 @@ body.dopame-shell-active #sbox-secure-iframe {
 
 .dcp-staged-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -580,7 +583,9 @@ body.dopame-shell-active #sbox-secure-iframe {
 
 .dcp-staged-actions {
   display: flex;
-  gap: 4px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 6px;
 }
 
 /* Compact responsive strip on narrow viewports (e.g. 390px mobile) */

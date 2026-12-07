@@ -65,6 +65,151 @@ function ensureStorageDirs(appDataDir: string): void {
   }
 }
 
+interface NetfluxRelayEnvelope {
+  pid: number;
+  ts: number;
+  channelId: string;
+  frame: unknown[];
+}
+
+function createNetfluxCrossProcessRelay(
+  appDataDir: string,
+  Env: Record<string, any>
+): { publish: (channelId: string, frame: unknown[]) => void; stop: () => void } {
+  const dopameDir = path.join(appDataDir, 'dopame');
+  const relayFile = path.join(dopameDir, '.netflux-relay.jsonl');
+  const maxBytes = 512 * 1024;
+  const maxAgeMs = 15_000;
+  let offset = 0;
+  let remainder = '';
+  let watcher: fs.FSWatcher | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let stopped = false;
+
+  try {
+    if (!fs.existsSync(relayFile)) {
+      fs.writeFileSync(relayFile, '', 'utf8');
+    }
+    offset = fs.statSync(relayFile).size;
+  } catch {
+    offset = 0;
+  }
+
+  const deliverRemoteFrame = (msg: NetfluxRelayEnvelope) => {
+    const server = Env.Server;
+    if (!server || !msg.channelId || !Array.isArray(msg.frame) || msg.frame.length < 5) {
+      return;
+    }
+    if (Env.channel_cache && Env.channel_cache[msg.channelId]) {
+      delete Env.channel_cache[msg.channelId].index;
+    }
+    const members: string[] =
+      typeof server.getChannelUserList === 'function' ? server.getChannelUserList(msg.channelId) || [] : [];
+    if (members.length === 0) return;
+
+    const senderId = msg.frame[1];
+    if (typeof senderId !== 'string' || !senderId || senderId === Env.id) return;
+
+    for (const userId of members) {
+      if (!userId || userId === senderId) continue;
+      // Netflux client deduplicates JOIN idempotently (netflux-client.js), ensuring peer presence before MSG.
+      server.send(userId, [0, senderId, 'JOIN', msg.channelId]);
+      server.send(userId, msg.frame);
+    }
+  };
+
+  const drainNewLines = () => {
+    if (stopped) return;
+    try {
+      const stat = fs.statSync(relayFile);
+      if (stat.size < offset) {
+        offset = 0;
+        remainder = '';
+      }
+      if (stat.size === offset) return;
+      const toRead = stat.size - offset;
+      const buf = Buffer.allocUnsafe(toRead);
+      const fd = fs.openSync(relayFile, 'r');
+      try {
+        fs.readSync(fd, buf, 0, toRead, offset);
+      } finally {
+        fs.closeSync(fd);
+      }
+      offset = stat.size;
+      const text = remainder + buf.toString('utf8');
+      const lines = text.split('\n');
+      remainder = lines.pop() ?? '';
+      const now = Date.now();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as NetfluxRelayEnvelope;
+          if (!parsed || parsed.pid === process.pid) continue;
+          if (typeof parsed.ts === 'number' && now - parsed.ts > maxAgeMs) continue;
+          deliverRemoteFrame(parsed);
+        } catch {
+          // ignore malformed line
+        }
+      }
+    } catch {
+      // ignore transient fs race during rotation
+    }
+  };
+
+  try {
+    watcher = fs.watch(dopameDir, (_event, filename) => {
+      if (!filename || filename === '.netflux-relay.jsonl') {
+        drainNewLines();
+      }
+    });
+    watcher.on('error', () => {});
+  } catch {
+    // fallback to polling timer
+  }
+
+  pollTimer = setInterval(drainNewLines, 150);
+  pollTimer.unref?.();
+
+  return {
+    publish(channelId, frame) {
+      if (stopped || !channelId || !Array.isArray(frame)) return;
+      try {
+        try {
+          const stat = fs.statSync(relayFile);
+          if (stat.size > maxBytes) {
+            fs.truncateSync(relayFile, 0);
+            offset = 0;
+          }
+        } catch {
+          // file will be created on append
+        }
+        const envelope: NetfluxRelayEnvelope = {
+          pid: process.pid,
+          ts: Date.now(),
+          channelId,
+          frame,
+        };
+        fs.appendFileSync(relayFile, JSON.stringify(envelope) + '\n', 'utf8');
+      } catch {
+        // non-fatal
+      }
+    },
+    stop() {
+      stopped = true;
+      try {
+        watcher?.close();
+      } catch {
+        // ignore
+      }
+      watcher = null;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    },
+  };
+}
+
 function deriveRequestOrigin(req: Express.Request, fallbackOrigin: string): string {
   const originHeader = req.headers.origin;
   if (typeof originHeader === 'string' && /^https?:\/\/[^/\s]+$/i.test(originHeader)) {
@@ -569,6 +714,11 @@ export async function createCryptPadServer(
 
   Env.broadcast = () => [];
 
+  // Cross-process Netflux relay over ACDE_APP_DATA so multi-window realtime collaboration works
+  // even when the OS runtime spawns separate backend sandboxes per window.
+  const crossProcessRelay = createNetfluxCrossProcessRelay(appDataDir, Env);
+  Env._publishCrossProcessFrame = crossProcessRelay.publish;
+
   // Initialize Logger, BlobStore, CPCrypto, HTTP listener, and ApiServer/Netflux WebSocket.
   await new Promise<void>((resolve, reject) => {
     nThen((w: any) => {
@@ -616,6 +766,7 @@ export async function createCryptPadServer(
   const boundPort = typeof addr === 'object' && addr ? addr.port : port;
 
   const close = async () => {
+    crossProcessRelay.stop();
     if (Array.isArray(Env._cleanupIntervals)) {
       for (const timer of Env._cleanupIntervals) {
         clearInterval(timer);

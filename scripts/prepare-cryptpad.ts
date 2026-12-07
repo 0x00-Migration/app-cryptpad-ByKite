@@ -577,6 +577,19 @@ ${body}
     );
     content = replaceExact(
       content,
+      "            .on('channelMessage', historyKeeper.channelMessage)",
+      `            .on('channelMessage', function (srv, channel, msgStruct, cb) {
+                historyKeeper.channelMessage(srv, channel, msgStruct, function (err) {
+                    if (!err && typeof Env._publishCrossProcessFrame === 'function' && channel && channel.id && Array.isArray(msgStruct)) {
+                        Env._publishCrossProcessFrame(channel.id, msgStruct);
+                    }
+                    if (typeof cb === 'function') cb(err);
+                });
+            })`,
+      'api.js cross-process Netflux relay hook'
+    );
+    content = replaceExact(
+      content,
       '            .register(historyKeeper.id, historyKeeper.directMessage);',
       `            .register(historyKeeper.id, historyKeeper.directMessage);
         if (typeof Env._onApiReady === 'function') {
